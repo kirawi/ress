@@ -250,18 +250,49 @@ fn run(
 
                     // Can't cheaply use lookahead for truncation since there are zero-width graphemes
                     // TODO: fast path if terminal window is too short to render even 1 column of content?
-                    'outer: for (style, text) in highlights {
+                    let mut prev_last_non_zero_width_grapheme_byte_idx = 0;
+                    let mut prev_last_non_zero_span_idx: Option<usize> = None;
+                    'outer: for (i, (style, text)) in highlights.iter().enumerate() {
                         let mut last_non_zero_width_grapheme_byte_idx = 0;
                         for (byte_start_idx, grapheme) in text.grapheme_indices(true) {
                             let w = UnicodeWidthStr::width(grapheme);
 
-                            // Handle possible overflow
+                            // Handle possible overflow by backtracking
                             if line_content_width_acc + w > max_content_w {
-                                let span = Span::styled(
-                                    format!("{}…", &text[..last_non_zero_width_grapheme_byte_idx]),
-                                    syntect_to_ratatui_style(*style),
-                                );
-                                content_spans.push(span);
+                                if last_non_zero_width_grapheme_byte_idx > 0 {
+                                    let span = Span::styled(
+                                        format!(
+                                            "{}…",
+                                            &text[..last_non_zero_width_grapheme_byte_idx]
+                                        ),
+                                        syntect_to_ratatui_style(*style),
+                                    );
+                                    content_spans.push(span);
+                                } else {
+                                    // The entire span doesn't fit. So we must go back to the previous span that had a non-zero width, if any!
+                                    let Some(prev_last_non_zero_span) = prev_last_non_zero_span_idx
+                                    else {
+                                        break 'outer;
+                                    };
+
+                                    // In case previous spans were also somehow all zero-width.
+                                    for _ in 0..(i - prev_last_non_zero_span).saturating_sub(1) {
+                                        content_spans.pop();
+                                    }
+
+                                    let Some(prev_span) = content_spans.pop() else {
+                                        break 'outer;
+                                    };
+                                    let content = format!(
+                                        "{}…",
+                                        &prev_span.content.as_ref()
+                                            [..prev_last_non_zero_width_grapheme_byte_idx]
+                                    );
+                                    content_spans
+                                        .push(prev_span.content(std::borrow::Cow::Owned(content)));
+
+                                    break 'outer;
+                                }
                                 break 'outer;
                             }
 
@@ -269,6 +300,12 @@ fn run(
                                 last_non_zero_width_grapheme_byte_idx = byte_start_idx;
                             }
                             line_content_width_acc += w;
+                        }
+
+                        if last_non_zero_width_grapheme_byte_idx > 0 {
+                            prev_last_non_zero_span_idx = Some(i);
+                            prev_last_non_zero_width_grapheme_byte_idx =
+                                last_non_zero_width_grapheme_byte_idx;
                         }
 
                         let span = Span::styled(text, syntect_to_ratatui_style(*style));
@@ -297,7 +334,6 @@ fn run(
                     ]));
                 }
 
-                // Advance to the next virtual row.
                 file_visual_row += 1;
 
                 // Crossed into the next file.
