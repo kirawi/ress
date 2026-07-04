@@ -1,0 +1,11 @@
+[package]
+name = "ress"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+ratatui = "0.30"
+crossterm = "0.29"
+syntect = "5.3.0"
+unicode-segmentation = "1.12"
+unicode-width = "=0.1.12" # To respect terminal sense of width
